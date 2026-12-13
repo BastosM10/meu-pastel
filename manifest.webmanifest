@@ -1,0 +1,17 @@
+{
+  "id": ".",
+  "name": "Meu Pastel — Controle da Pastelaria",
+  "short_name": "Meu Pastel",
+  "description": "Vendas, fiado, caixa e estoque da pastelaria.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#183c2d",
+  "background_color": "#f5f6f2",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
+
