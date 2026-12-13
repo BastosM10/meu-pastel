@@ -154,7 +154,7 @@ async function registerQuickSale() {
     const statusParts = parts.filter((part) => statusWords.has(normalizeName(part)));
     if (quantityParts.length !== 1) throw new Error("Digite um nome e uma quantidade, por exemplo: Oliveira 3 ou 3 Oliveira.");
     const quantity = parseQty(quantityParts[0]);
-    const statuses = new Set(statusParts.map((part) => /^(pago|paga)$/i.test(part) ? "pago" : "anotado"));
+    const statuses = new Set(statusParts.map((part) => ["pago", "paga"].includes(normalizeName(part)) ? "pago" : "anotado"));
     if (statuses.size > 1) throw new Error("Use apenas um tipo de venda: pago ou anotado.");
     const rawName = parts.filter((part) => !/^\d+$/.test(part) && !statusWords.has(normalizeName(part))).join(" ");
     if (!rawName) throw new Error("Digite o nome da pessoa junto com a quantidade.");
