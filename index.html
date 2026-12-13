@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#183c2d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pastelaria">
+  <meta name="description" content="Controle rápido de vendas, fiado, caixa e estoque da pastelaria.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <title>Meu Pastel — Controle da pastelaria</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-mark" aria-hidden="true">MP</div>
+    <div class="brand-copy">
+      <div class="eyebrow">SEU CAIXA, SEM COMPLICAÇÃO</div>
+      <h1>Meu Pastel</h1>
+    </div>
+    <button class="icon-button" id="install-button" aria-label="Instalar aplicativo" hidden>＋</button>
+  </header>
+
+  <main class="app-shell">
+    <section class="screen active" id="screen-vender" aria-labelledby="title-vender">
+      <div class="screen-heading">
+        <div><p class="eyebrow">REGISTRO RÁPIDO</p><h2 id="title-vender">Anotar venda</h2></div>
+        <span class="date-pill" id="today-label"></span>
+      </div>
+      <div class="hero-card">
+        <label for="quick-sale">Digite como você anota no caderno</label>
+        <div class="quick-entry-row">
+          <input id="quick-sale" autocomplete="off" autocapitalize="sentences" placeholder="Oliveira 3 anotado" aria-describedby="quick-help">
+          <button class="primary-button" id="save-sale">Anotar</button>
+        </div>
+        <p id="quick-help" class="helper">Exemplos: <b>Oliveira 3 anotado</b> ou <b>Oliveira 3 pago</b></p>
+        <details class="date-details"><summary>Registrar em outro dia</summary><input type="date" id="sale-date"></details>
+      </div>
+
+      <div class="metrics-grid" id="metrics-grid"></div>
+
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">MOVIMENTO DO DIA</p><h3>Vendas de hoje</h3></div><span class="count-badge" id="sale-count">0</span></div>
+        <div id="daily-sales" class="list-stack empty-state">Nenhuma venda anotada hoje.</div>
+      </section>
+      <button class="text-button" id="open-install-help" hidden>Como colocar na tela inicial do iPhone</button>
+    </section>
+
+    <section class="screen" id="screen-clientes" aria-labelledby="title-clientes">
+      <div class="screen-heading"><div><p class="eyebrow">FIADO E COBRANÇA</p><h2 id="title-clientes">Clientes</h2></div></div>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">EM ABERTO</p><h3>Quem precisa pagar</h3></div><span class="count-badge" id="debtor-count">0</span></div>
+        <div id="debtors-list" class="list-stack empty-state">Ninguém está devendo.</div>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">RECEBIMENTO</p><h3>Anotar pagamento</h3></div></div>
+        <form id="client-payment-form" class="form-grid">
+          <label class="field full">Nome do cliente<input id="payment-client" autocomplete="off" placeholder="Digite o nome para cobrar"></label>
+          <label class="field">Quanto pagou?<input id="payment-amount" inputmode="decimal" placeholder="Ex.: 18,00" required></label>
+          <label class="field">Data<input id="payment-date" type="date" required></label>
+          <button class="primary-button full" type="submit">Registrar recebimento</button>
+        </form>
+      </section>
+    </section>
+
+    <section class="screen" id="screen-caixa" aria-labelledby="title-caixa">
+      <div class="screen-heading"><div><p class="eyebrow">ENTRADAS E PADARIA</p><h2 id="title-caixa">Caixa</h2></div></div>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">RETIRADA</p><h3>Pastéis da padaria</h3></div></div>
+        <form id="purchase-form" class="form-grid">
+          <label class="field">Quantidade<input id="purchase-quantity" type="number" min="1" step="1" placeholder="30" required></label>
+          <label class="field">Data<input id="purchase-date" type="date" required></label>
+          <p class="helper full">Cada pastel acrescenta R$ 5,00 à dívida.</p>
+          <button class="primary-button full" type="submit">Registrar retirada</button>
+        </form>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">PAGAMENTO</p><h3>Pagar a padaria</h3></div></div>
+        <form id="bakery-payment-form" class="form-grid">
+          <label class="field">Valor pago<input id="bakery-payment-amount" inputmode="decimal" placeholder="Ex.: 150,00" required></label>
+          <label class="field">Data<input id="bakery-payment-date" type="date" required></label>
+          <button class="primary-button full" type="submit">Registrar pagamento</button>
+        </form>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">CONTROLE DE ESTOQUE</p><h3>Pastéis consumidos</h3></div></div>
+        <form id="consumption-form" class="form-grid">
+          <label class="field">Quantidade<input id="consumption-quantity" type="number" min="1" step="1" placeholder="1" required></label>
+          <label class="field">Data<input id="consumption-date" type="date" required></label>
+          <button class="primary-button full" type="submit">Registrar consumo</button>
+        </form>
+      </section>
+      <p class="helper footnote">O estoque é calculado pelas retiradas menos vendas e consumos. Sobras passam para o dia seguinte.</p>
+    </section>
+
+    <section class="screen" id="screen-relatorio" aria-labelledby="title-relatorio">
+      <div class="screen-heading"><div><p class="eyebrow">FECHAMENTO</p><h2 id="title-relatorio">Relatórios</h2></div></div>
+      <section class="panel">
+        <label class="field">Escolha o mês<input type="month" id="report-month"></label>
+        <div id="monthly-report" class="report-body"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">AJUSTE MANUAL</p><h3>Corrigir carteira</h3></div></div>
+        <p class="helper">Informe quanto dinheiro você tem agora. O app registra a diferença para acertar o saldo.</p>
+        <form id="wallet-form" class="form-grid">
+          <label class="field">Saldo correto agora<input id="wallet-target" inputmode="decimal" placeholder="Ex.: 250,00" required></label>
+          <label class="field">Data do ajuste<input id="wallet-date" type="date" required></label>
+          <label class="field full">Motivo (opcional)<input id="wallet-note" placeholder="Ex.: conferência do caixa"></label>
+          <button class="primary-button full" type="submit">Ajustar carteira</button>
+        </form>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">HISTÓRICO</p><h3>Corrigir ou apagar lançamentos</h3></div></div>
+        <label class="field">Filtrar pelo mês<input type="month" id="history-month"></label>
+        <div id="history-list" class="list-stack"></div>
+      </section>
+      <section class="panel tools-panel">
+        <div class="panel-heading"><div><p class="eyebrow">SEUS DADOS</p><h3>Backup e limpeza</h3></div></div>
+        <p class="helper">Os dados ficam neste iPhone. Exporte um backup de vez em quando para não perder seu histórico.</p>
+        <div class="button-row"><button class="secondary-button" id="export-data">Baixar backup</button><label class="secondary-button file-button">Restaurar backup<input type="file" id="import-data" accept="application/json,.json" hidden></label></div>
+        <button class="danger-button" id="reset-data">Apagar todos os dados</button>
+      </section>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Navegação principal">
+    <button class="tab active" data-screen="vender"><span class="tab-icon">＋</span><span>Vender</span></button>
+    <button class="tab" data-screen="clientes"><span class="tab-icon">♧</span><span>Clientes</span></button>
+    <button class="tab" data-screen="caixa"><span class="tab-icon">▤</span><span>Caixa</span></button>
+    <button class="tab" data-screen="relatorio"><span class="tab-icon">◷</span><span>Relatórios</span></button>
+  </nav>
+
+  <dialog id="edit-dialog" class="edit-dialog">
+    <form method="dialog" id="edit-form" class="edit-form">
+      <div class="panel-heading"><div><p class="eyebrow">ALTERAR LANÇAMENTO</p><h3 id="edit-title">Editar</h3></div><button class="close-button" value="cancel" aria-label="Fechar">×</button></div>
+      <div id="edit-fields" class="form-grid"></div>
+      <div class="button-row"><button class="secondary-button" value="cancel">Cancelar</button><button class="primary-button" id="save-edit" value="default">Salvar alterações</button></div>
+    </form>
+  </dialog>
+  <dialog id="install-dialog" class="edit-dialog"><div class="edit-form"><h3>Adicionar à tela inicial</h3><p>Abra este link no Safari, toque em <b>Compartilhar</b> e escolha <b>Adicionar à Tela de Início</b>.</p><button class="primary-button" id="close-install-help">Entendi</button></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>
+
