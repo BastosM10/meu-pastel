@@ -148,14 +148,20 @@ function addMovement(item) { return addRecord("movements", { createdAt: new Date
 async function registerQuickSale() {
   try {
     const text = $("quick-sale").value.trim();
-    const match = text.match(/^(.+?)\s+(\d+)\s+(anotado|anotada|fiado|fiada|pago|paga)$/i);
-    if (!match) throw new Error("Use o formato: Nome quantidade anotado ou Nome quantidade pago.");
-    const [, rawName, qtyText, statusText] = match;
-    const quantity = parseQty(qtyText);
+    const parts = text.split(/\s+/).filter(Boolean);
+    const quantityParts = parts.filter((part) => /^\d+$/.test(part));
+    const statusWords = new Set(["anotado", "anotada", "fiado", "fiada", "pago", "paga"]);
+    const statusParts = parts.filter((part) => statusWords.has(normalizeName(part)));
+    if (quantityParts.length !== 1) throw new Error("Digite um nome e uma quantidade, por exemplo: Oliveira 3 ou 3 Oliveira.");
+    const quantity = parseQty(quantityParts[0]);
+    const statuses = new Set(statusParts.map((part) => /^(pago|paga)$/i.test(part) ? "pago" : "anotado"));
+    if (statuses.size > 1) throw new Error("Use apenas um tipo de venda: pago ou anotado.");
+    const rawName = parts.filter((part) => !/^\d+$/.test(part) && !statusWords.has(normalizeName(part))).join(" ");
+    if (!rawName) throw new Error("Digite o nome da pessoa junto com a quantidade.");
     const date = parseDate($("sale-date").value || localDate());
     const customer = await resolveCustomer(rawName);
     const amount = quantity * PRECO_VENDA;
-    const paidAtSale = /^(pago|paga)$/i.test(statusText) ? amount : 0;
+    const paidAtSale = statuses.has("pago") ? amount : 0;
     const current = totals(await allMovements());
     if (quantity > current.stock) throw new Error(`Seu estoque atual é de ${current.stock} pastéis. Registre uma retirada antes dessa venda.`);
     await addMovement({ type: "sale", date, customerId: customer.id, customerName: customer.name,
