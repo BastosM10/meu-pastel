@@ -73,6 +73,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .list-stack { display: grid; gap: 8px; }
 .empty-state { padding: 14px 8px; color: var(--muted); text-align: center; font-size: 13px; }
 .sale-row, .debt-row, .history-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 13px; background: #fcfdfb; }
+.debt-actions { display: flex; align-items: center; flex-direction: column; gap: 6px; }
 .sale-main, .debt-main { min-width: 0; }
 .sale-name, .debt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 750; }
 .sale-meta, .debt-meta, .history-meta { margin-top: 3px; color: var(--muted); font-size: 11px; }
