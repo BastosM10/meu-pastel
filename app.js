@@ -8,6 +8,7 @@ const MOVEMENT_NAMES = {
   client_payment: "Pagamento de cliente",
   bakery_payment: "Pagamento à padaria",
   consumption: "Pastel consumido",
+  expense: "Outra despesa",
   wallet_adjustment: "Ajuste da carteira",
 };
 
@@ -129,10 +130,11 @@ function totals(movements) {
   const stock = movements.filter((m) => m.type === "purchase").reduce((s, m) => s + m.quantity, 0) -
     movements.filter((m) => m.type === "sale" || m.type === "consumption").reduce((s, m) => s + m.quantity, 0);
   const receivable = sales.reduce((s, m) => s + m.amount - m.paidAtSale, 0) - clientPayments;
-  const wallet = paidSales + clientPayments - bakeryPayments + walletAdjustments;
+  const expenses = movements.filter((m) => m.type === "expense").reduce((s, m) => s + m.amount, 0);
+  const wallet = paidSales + clientPayments - bakeryPayments - expenses + walletAdjustments;
   return { purchases, bakeryPayments, sales, paidSales, clientPayments, walletAdjustments, stock,
     receivable: Math.max(0, receivable), bakeryDebt: Math.max(0, purchases - bakeryPayments),
-    wallet, cashIn: paidSales + clientPayments };
+    wallet, cashIn: paidSales + clientPayments, expenses };
 }
 function showToast(message, error = false) {
   const toast = $("toast");
@@ -208,6 +210,18 @@ async function registerConsumption(event) {
     showToast(`Consumo de ${quantity} pastel(is) registrado.`); await refreshAll();
   } catch (error) { showError(error); }
 }
+async function registerExpense(event) {
+  event.preventDefault();
+  try {
+    const amount = parseMoney($("expense-amount").value);
+    const date = parseDate($("expense-date").value);
+    const note = $("expense-note").value.trim();
+    if (!note) throw new Error("Digite o motivo da despesa.");
+    await addMovement({ type: "expense", date, amount, note });
+    event.target.reset(); $("expense-date").value = localDate();
+    showToast(`Despesa de ${money(amount)} registrada.`); await refreshAll();
+  } catch (error) { showError(error); }
+}
 async function registerClientPayment(event) {
   event.preventDefault();
   try {
@@ -263,7 +277,12 @@ async function renderMetrics(movements) {
     debtList.className = "list-stack";
     debtList.innerHTML = due.sort((a, b) => b.debt - a.debt).map((p) => `
       <div class="debt-row"><div class="debt-main"><div class="debt-name">${escapeHTML(p.name)}</div><div class="debt-meta">Saldo em aberto</div></div>
-      <div class="debt-value">${money(p.debt)}</div></div>`).join("");
+      <div class="debt-actions"><div class="debt-value">${money(p.debt)}</div><button class="small-button" data-receive="${p.id}" data-name="${escapeHTML(p.name)}" data-debt="${p.debt}">Receber</button></div></div>`).join("");
+    debtList.querySelectorAll("[data-receive]").forEach((button) => button.addEventListener("click", () => {
+      $("payment-client").value = button.dataset.name;
+      $("payment-amount").value = (Number(button.dataset.debt) / 100).toFixed(2).replace(".", ",");
+      document.querySelector('[data-screen="clientes"]').click(); $("payment-amount").focus();
+    }));
   }
   renderToday(movements);
   renderMonthly(movements);
@@ -273,6 +292,11 @@ function renderToday(movements) {
   const daily = movements.filter((m) => m.type === "sale" && m.date === today).sort((a, b) => b.id - a.id);
   const paidQty = daily.filter((m) => m.paidAtSale === m.amount).reduce((s, m) => s + m.quantity, 0);
   const creditQty = daily.filter((m) => m.paidAtSale < m.amount).reduce((s, m) => s + m.quantity, 0);
+  const dayMovements = movements.filter((m) => m.date === today);
+  const dayIn = dayMovements.filter((m) => m.type === "sale").reduce((s, m) => s + m.paidAtSale, 0) + dayMovements.filter((m) => m.type === "client_payment").reduce((s, m) => s + m.amount, 0);
+  const dayOut = dayMovements.filter((m) => ["bakery_payment", "expense"].includes(m.type)).reduce((s, m) => s + m.amount, 0);
+  const stockNow = totals(movements).stock;
+  $("daily-close").innerHTML = [["Dinheiro recebido", money(dayIn)], ["Saídas do caixa", money(dayOut)], ["Saldo líquido do dia", money(dayIn - dayOut)], ["Estoque restante", `${stockNow} un.`]].map(([label, value]) => `<div class="report-line"><span>${label}</span><strong>${value}</strong></div>`).join("");
   $("today-label").textContent = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" }).format(new Date(`${today}T12:00:00`));
   $("sale-count").textContent = String(daily.length);
   const list = $("daily-sales");
@@ -296,7 +320,8 @@ function renderMonthly(movements) {
   const purchaseCost = list.filter((m) => m.type === "purchase").reduce((s, m) => s + m.quantity * m.unitCost, 0);
   const bakeryPaid = list.filter((m) => m.type === "bakery_payment").reduce((s, m) => s + m.amount, 0);
   const consumed = list.filter((m) => m.type === "consumption").reduce((s, m) => s + m.quantity, 0);
-  const profitEstimate = sales.reduce((s, m) => s + m.quantity * (PRECO_VENDA - PRECO_COMPRA), 0) - consumed * PRECO_COMPRA;
+  const expenses = list.filter((m) => m.type === "expense").reduce((s, m) => s + m.amount, 0);
+  const profitEstimate = sales.reduce((s, m) => s + m.quantity * (PRECO_VENDA - PRECO_COMPRA), 0) - consumed * PRECO_COMPRA - expenses;
   const customerIds = [...new Set(movements.filter((m) => m.type === "sale").map((m) => m.customerId))];
   const debtByCustomer = customerIds.map((id) => {
     const customerMovements = movements.filter((m) => m.customerId === id);
@@ -310,9 +335,10 @@ function renderMonthly(movements) {
     ["Recebido depois dos clientes", money(receivedLater)], ["Total que entrou no mês", money(paid + receivedLater)],
     ["Retirado da padaria", `${purchaseQty} un. · ${money(purchaseCost)}`],
     ["Pagamentos à padaria", money(bakeryPaid)], ["Pastéis consumidos", `${consumed} un.`],
+    ["Outras despesas", money(expenses)],
     ["Resultado estimado", money(profitEstimate)],
   ].map(([a, b]) => `<div class="report-line"><span>${escapeHTML(a)}</span><strong>${escapeHTML(b)}</strong></div>`).join("") +
-    `<p class="helper">Resultado estimado: margem de R$ 4 por pastel vendido menos R$ 5 por pastel consumido. Outras despesas não entram nesse cálculo.</p>` +
+    `<p class="helper">Resultado estimado: margem de R$ 4 por pastel vendido menos o custo dos consumos e outras despesas.</p>` +
     `<h4 class="report-subheading">Saldo atual de cada cliente</h4>` +
     (debtByCustomer.length ? debtByCustomer.map((item) => `<div class="report-line"><span>${escapeHTML(item.name)}</span><strong>${money(item.debt)}</strong></div>`).join("") : `<p class="helper">Nenhum cliente com dívida em aberto.</p>`);
 }
@@ -323,6 +349,7 @@ function movementDetails(m) {
     case "client_payment": return `${m.customerName} pagou ${money(m.amount)}`;
     case "bakery_payment": return `Pagamento de ${money(m.amount)}`;
     case "consumption": return `${m.quantity} pastel(is) consumido(s)`;
+    case "expense": return `${m.note || "Despesa"} · ${money(m.amount)}`;
     case "wallet_adjustment": return `${m.note || "Ajuste manual"} · ${m.amount >= 0 ? "+" : "−"}${money(Math.abs(m.amount))}`;
     default: return "Lançamento";
   }
@@ -359,8 +386,8 @@ function openEdit(id, movements) {
   if (["sale", "purchase", "consumption"].includes(m.type)) fields.insertAdjacentHTML("beforeend", `<label class="field">Quantidade<input name="quantity" type="number" min="1" step="1" value="${m.quantity}" required></label>`);
   if (m.type === "sale") fields.insertAdjacentHTML("beforeend", `<label class="field">Situação<select name="status"><option value="paid" ${m.paidAtSale === m.amount ? "selected" : ""}>Pago</option><option value="credit" ${m.paidAtSale < m.amount ? "selected" : ""}>Anotado</option></select></label>`);
   if (m.type === "purchase") fields.insertAdjacentHTML("beforeend", `<label class="field">Custo por unidade<input name="unitCost" inputmode="decimal" value="${(m.unitCost / 100).toFixed(2).replace(".", ",")}" required></label>`);
-  if (["client_payment", "bakery_payment", "wallet_adjustment"].includes(m.type)) fields.insertAdjacentHTML("beforeend", `<label class="field full">Valor ${m.type === "wallet_adjustment" ? "(pode ser negativo)" : ""}<input name="amount" inputmode="decimal" value="${(m.amount / 100).toFixed(2).replace(".", ",")}" required></label>`);
-  if (m.type === "wallet_adjustment") fields.insertAdjacentHTML("beforeend", `<label class="field full">Motivo<input name="note" value="${escapeHTML(m.note || "")}"></label>`);
+  if (["client_payment", "bakery_payment", "wallet_adjustment", "expense"].includes(m.type)) fields.insertAdjacentHTML("beforeend", `<label class="field full">Valor ${m.type === "wallet_adjustment" ? "(pode ser negativo)" : ""}<input name="amount" inputmode="decimal" value="${(m.amount / 100).toFixed(2).replace(".", ",")}" required></label>`);
+  if (["wallet_adjustment", "expense"].includes(m.type)) fields.insertAdjacentHTML("beforeend", `<label class="field full">${m.type === "expense" ? "Motivo" : "Motivo (opcional)"}<input name="note" value="${escapeHTML(m.note || "")}" ${m.type === "expense" ? "required" : ""}></label>`);
   $("edit-dialog").showModal();
 }
 async function saveEdit(event) {
@@ -382,7 +409,8 @@ async function saveEdit(event) {
       m.unitCost = parseMoney(form.get("unitCost"));
       m.amount = m.quantity * m.unitCost;
     }
-    if (["client_payment", "bakery_payment"].includes(m.type)) m.amount = parseMoney(form.get("amount"));
+    if (["client_payment", "bakery_payment", "expense"].includes(m.type)) m.amount = parseMoney(form.get("amount"));
+    if (m.type === "expense") m.note = String(form.get("note") || "").trim();
     if (m.type === "wallet_adjustment") {
       const raw = String(form.get("amount")).trim();
       const negative = raw.startsWith("-");
@@ -399,6 +427,14 @@ async function removeMovement(id, movements) {
   if (!movement || !window.confirm(`Apagar “${MOVEMENT_NAMES[movement.type]} — ${movementDetails(movement)}”?\n\nEssa alteração não pode ser desfeita.`)) return;
   await deleteRecord("movements", id);
   showToast("Lançamento apagado."); await refreshAll();
+}
+async function undoLastMovement() {
+  const movements = await allMovements();
+  const last = movements.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || b.id - a.id)[0];
+  if (!last) { showToast("Ainda não há lançamentos para desfazer.", true); return; }
+  if (!window.confirm(`Desfazer o último lançamento?\n\n${MOVEMENT_NAMES[last.type]} — ${movementDetails(last)}\n${dateBR(last.date)}`)) return;
+  await deleteRecord("movements", last.id);
+  showToast("Último lançamento desfeito."); await refreshAll();
 }
 async function resetAll() {
   if (!window.confirm("Apagar todas as vendas, dívidas, pagamentos, consumos e ajustes deste aparelho? Essa ação não pode ser desfeita.")) return;
@@ -438,7 +474,7 @@ async function importBackup(event) {
 }
 
 function setDefaultDates() {
-  ["sale-date", "payment-date", "purchase-date", "bakery-payment-date", "consumption-date", "wallet-date"].forEach((id) => $(id).value = localDate());
+  ["sale-date", "payment-date", "purchase-date", "bakery-payment-date", "consumption-date", "wallet-date", "expense-date"].forEach((id) => $(id).value = localDate());
   $("report-month").value = localDate().slice(0, 7);
   $("history-month").value = localDate().slice(0, 7);
 }
@@ -448,12 +484,14 @@ function connectUI() {
   $("purchase-form").addEventListener("submit", registerPurchase);
   $("bakery-payment-form").addEventListener("submit", registerBakeryPayment);
   $("consumption-form").addEventListener("submit", registerConsumption);
+  $("expense-form").addEventListener("submit", registerExpense);
   $("client-payment-form").addEventListener("submit", registerClientPayment);
   $("wallet-form").addEventListener("submit", setWallet);
   $("report-month").addEventListener("change", async () => renderMonthly(await allMovements()));
   $("history-month").addEventListener("change", async () => renderHistory(await allMovements()));
   $("edit-form").addEventListener("submit", saveEdit);
   $("reset-data").addEventListener("click", resetAll);
+  $("undo-last").addEventListener("click", undoLastMovement);
   $("export-data").addEventListener("click", exportBackup);
   $("import-data").addEventListener("change", importBackup);
   document.querySelectorAll(".tab").forEach((button) => button.addEventListener("click", () => {
