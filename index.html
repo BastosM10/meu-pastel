@@ -43,6 +43,12 @@
       <div class="metrics-grid" id="metrics-grid"></div>
 
       <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">FECHAMENTO DE HOJE</p><h3>Resumo do dia</h3></div></div>
+        <div id="daily-close" class="report-body"></div>
+        <button class="secondary-button" id="undo-last">Desfazer último lançamento</button>
+      </section>
+
+      <section class="panel">
         <div class="panel-heading"><div><p class="eyebrow">MOVIMENTO DO DIA</p><h3>Vendas de hoje</h3></div><span class="count-badge" id="sale-count">0</span></div>
         <div id="daily-sales" class="list-stack empty-state">Nenhuma venda anotada hoje.</div>
       </section>
@@ -91,6 +97,15 @@
           <label class="field">Quantidade<input id="consumption-quantity" type="number" min="1" step="1" placeholder="1" required></label>
           <label class="field">Data<input id="consumption-date" type="date" required></label>
           <button class="primary-button full" type="submit">Registrar consumo</button>
+        </form>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">DESPESAS</p><h3>Outra saída do caixa</h3></div></div>
+        <form id="expense-form" class="form-grid">
+          <label class="field full">Motivo<input id="expense-note" placeholder="Ex.: embalagem, óleo, transporte" required></label>
+          <label class="field">Valor<input id="expense-amount" inputmode="decimal" placeholder="Ex.: 12,00" required></label>
+          <label class="field">Data<input id="expense-date" type="date" required></label>
+          <button class="primary-button full" type="submit">Registrar despesa</button>
         </form>
       </section>
       <p class="helper footnote">O estoque é calculado pelas retiradas menos vendas e consumos. Sobras passam para o dia seguinte.</p>
