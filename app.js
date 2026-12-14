@@ -91,7 +91,11 @@ function openDatabase() {
         });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onblocked = () => setCloudStatus("Feche outras abas do Meu Pastel e abra o app novamente para atualizar os dados.", true);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error || new Error("Não consegui abrir os dados deste aparelho."));
   });
 }
