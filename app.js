@@ -616,6 +616,7 @@ function renderDailyReport(movements = currentMovements) {
   const annotated = sales.reduce((sum, m) => sum + m.amount - (m.paidAtSale || 0), 0);
   const incoming = paidSales + collectedPayments;
   const target = $("daily-report");
+  target.className = "report-body";
   target.innerHTML = `<h3 class="daily-report-date">Movimento de ${dateBR(date)}</h3>
     <div class="metrics-grid report-metrics">${metricCard("Entrou no caixa", money(incoming))}${metricCard("Anotado neste dia", money(annotated), annotated > 0)}${metricCard("Vendas", `${sales.reduce((sum, m) => sum + m.quantity, 0)} pastéis`)}</div>
     <h4 class="report-subheading">Por cliente</h4>` + (rows.length ? rows.map((row) => `<div class="daily-customer-card"><div class="daily-customer-name">${escapeHTML(row.name)} <span>${row.quantity} pastel(is)</span></div><div class="daily-customer-values"><span>Entrou: <strong>${money(row.paid)}</strong></span><span>A receber: <strong>${money(row.receivable)}</strong></span></div></div>`).join("") : `<p class="helper">Não há vendas ou recebimentos nesta data.</p>`)
