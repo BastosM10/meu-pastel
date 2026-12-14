@@ -59,6 +59,7 @@
       <div class="screen-heading"><div><p class="eyebrow">FIADO E COBRANÇA</p><h2 id="title-clientes">Clientes</h2></div></div>
       <section class="panel">
         <div class="panel-heading"><div><p class="eyebrow">EM ABERTO</p><h3>Quem precisa pagar</h3></div><span class="count-badge" id="debtor-count">0</span></div>
+        <label class="field">Pesquisar cliente<input id="debtor-search" type="search" placeholder="Digite um nome" autocomplete="off"></label>
         <div id="debtors-list" class="list-stack empty-state">Ninguém está devendo.</div>
       </section>
       <section class="panel">
@@ -69,6 +70,16 @@
           <label class="field">Data<input id="payment-date" type="date" required></label>
           <button class="primary-button full" type="submit">Registrar recebimento</button>
         </form>
+      </section>
+    </section>
+
+    <section class="screen" id="screen-diario" aria-labelledby="title-diario">
+      <div class="screen-heading"><div><p class="eyebrow">VENDAS E RECEBIMENTOS</p><h2 id="title-diario">Diário</h2></div></div>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">ESCOLHA A DATA</p><h3>Relatório do dia</h3></div></div>
+        <label class="field">Data do relatório<input type="date" id="daily-report-date"></label>
+        <button class="primary-button full" id="generate-daily-report" type="button">Gerar relatório do dia</button>
+        <div id="daily-report" class="report-body"></div>
       </section>
     </section>
 
@@ -129,7 +140,13 @@
       </section>
       <section class="panel">
         <label class="field">Escolha o mês<input type="month" id="report-month"></label>
+        <button class="secondary-button full" id="generate-monthly-report" type="button">Gerar relatório do mês</button>
         <div id="monthly-report" class="report-body"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">DOCUMENTOS WORD</p><h3>Gerar relatórios</h3></div></div>
+        <p class="helper">Gere os documentos quando precisar. O relatório de devedores mostra as datas e quantidades de cada compra anotada.</p>
+        <div class="button-row"><button class="secondary-button" id="export-debtors-docx" type="button">Devedores (Word)</button><button class="secondary-button" id="export-bakery-docx" type="button">Dívida da padaria (Word)</button></div>
       </section>
       <section class="panel">
         <div class="panel-heading"><div><p class="eyebrow">AJUSTE MANUAL</p><h3>Corrigir carteira</h3></div></div>
@@ -159,6 +176,7 @@
   <nav class="tabbar" aria-label="Navegação principal">
     <button class="tab active" data-screen="vender"><span class="tab-icon">＋</span><span>Vender</span></button>
     <button class="tab" data-screen="clientes"><span class="tab-icon">♧</span><span>Clientes</span></button>
+    <button class="tab" data-screen="diario"><span class="tab-icon">▦</span><span>Diário</span></button>
     <button class="tab" data-screen="caixa"><span class="tab-icon">▤</span><span>Caixa</span></button>
     <button class="tab" data-screen="relatorio"><span class="tab-icon">◷</span><span>Relatórios</span></button>
   </nav>
@@ -172,7 +190,7 @@
   </dialog>
   <dialog id="install-dialog" class="edit-dialog"><div class="edit-form"><h3>Adicionar à tela inicial</h3><p>Abra este link no Safari, toque em <b>Compartilhar</b> e escolha <b>Adicionar à Tela de Início</b>.</p><button class="primary-button" id="close-install-help">Entendi</button></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=7" defer></script>
+  <script src="app.js?v=8" defer></script>
 </body>
 </html>
 
