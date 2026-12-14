@@ -114,6 +114,20 @@
     <section class="screen" id="screen-relatorio" aria-labelledby="title-relatorio">
       <div class="screen-heading"><div><p class="eyebrow">FECHAMENTO</p><h2 id="title-relatorio">Relatórios</h2></div></div>
       <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">SEUS APARELHOS</p><h3>Sincronização segura</h3></div></div>
+        <p class="helper">Crie uma conta e entre com o mesmo e-mail e senha nos seus aparelhos. Seus dados ficam protegidos pela sua conta.</p>
+        <form id="cloud-auth-form" class="form-grid">
+          <label class="field full">E-mail<input id="cloud-email" type="email" autocomplete="email" placeholder="voce@email.com" required></label>
+          <label class="field full">Senha<input id="cloud-password" type="password" autocomplete="current-password" minlength="8" placeholder="Pelo menos 8 caracteres" required></label>
+          <div class="button-row full"><button class="primary-button" id="cloud-login" type="button">Entrar</button><button class="secondary-button" id="cloud-create" type="button">Criar conta</button></div>
+        </form>
+        <div id="cloud-account" hidden>
+          <p class="helper">Conta conectada: <strong id="cloud-user"></strong></p>
+          <div class="button-row"><button class="primary-button" id="cloud-sync" type="button">Sincronizar agora</button><button class="secondary-button" id="cloud-signout" type="button">Sair da conta</button></div>
+        </div>
+        <p class="helper cloud-status" id="cloud-status" role="status" aria-live="polite">Preparando sincronização…</p>
+      </section>
+      <section class="panel">
         <label class="field">Escolha o mês<input type="month" id="report-month"></label>
         <div id="monthly-report" class="report-body"></div>
       </section>
