@@ -1,7 +1,10 @@
 const PRECO_COMPRA = 500;
 const PRECO_VENDA = 900;
 const DB_NAME = "meu-pastel-dados";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+const SUPABASE_URL = "https://jgyslzfbxzxoaeavkfyi.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_pTKS9FIz7OJyteOfe3VrZA_9frF6Qvg";
+const CLOUD_TABLE = "pastel_data";
 const MOVEMENT_NAMES = {
   sale: "Venda",
   purchase: "Retirada da padaria",
@@ -17,12 +20,27 @@ let toastTimer;
 let editingId = null;
 let editingMovement = null;
 let installPrompt = null;
+let cloudClient = null;
+let cloudUser = null;
+let cloudLoadPromise = null;
+let cloudSyncTimer = null;
+let cloudPollTimer = null;
+let cloudSyncInProgress = false;
+let cloudDirtyDuringSync = false;
+let cloudSyncPromise = null;
 
 const $ = (id) => document.getElementById(id);
 const localDate = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+function newSyncId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
+    return (c === "x" ? r : (r & 3) | 8).toString(16);
+  });
+}
 const money = (cents) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format((cents || 0) / 100);
 const dateBR = (iso) => {
   if (!iso) return "";
@@ -53,10 +71,25 @@ function parseDate(value) {
 function openDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const database = request.result;
-      database.createObjectStore("movements", { keyPath: "id", autoIncrement: true });
-      database.createObjectStore("customers", { keyPath: "id", autoIncrement: true });
+      const tx = request.transaction;
+      if (!database.objectStoreNames.contains("movements")) database.createObjectStore("movements", { keyPath: "id", autoIncrement: true });
+      if (!database.objectStoreNames.contains("customers")) database.createObjectStore("customers", { keyPath: "id", autoIncrement: true });
+      if (event.oldVersion < 2) {
+        ["movements", "customers"].forEach((name) => {
+          const cursorRequest = tx.objectStore(name).openCursor();
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const item = cursor.value;
+            if (!item.syncId) item.syncId = newSyncId();
+            if (!item.updatedAt) item.updatedAt = new Date().toISOString();
+            cursor.update(item);
+            cursor.continue();
+          };
+        });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("Não consegui abrir os dados deste aparelho."));
@@ -68,15 +101,39 @@ function storeRequest(storeName, mode, action) {
     const store = tx.objectStore(storeName);
     let request;
     try { request = action(store); } catch (error) { reject(error); return; }
-    tx.oncomplete = () => resolve(request?.result);
+    tx.oncomplete = () => {
+      resolve(request?.result);
+      if (mode === "readwrite" && cloudUser) {
+        if (cloudSyncInProgress) cloudDirtyDuringSync = true;
+        else scheduleCloudSync();
+      }
+    };
     tx.onerror = () => reject(tx.error || request?.error || new Error("Erro ao salvar os dados."));
     tx.onabort = () => reject(tx.error || new Error("A operação foi cancelada."));
   });
 }
-const getAll = (storeName) => storeRequest(storeName, "readonly", (s) => s.getAll());
-const addRecord = (storeName, item) => storeRequest(storeName, "readwrite", (s) => s.add(item));
-const putRecord = (storeName, item) => storeRequest(storeName, "readwrite", (s) => s.put(item));
-const deleteRecord = (storeName, id) => storeRequest(storeName, "readwrite", (s) => s.delete(id));
+function writeSyncedRecord(storeName, action) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    let request;
+    try { request = action(tx.objectStore(storeName)); } catch (error) { reject(error); return; }
+    tx.oncomplete = () => resolve(request?.result);
+    tx.onerror = () => reject(tx.error || request?.error || new Error("Não consegui atualizar os dados sincronizados."));
+    tx.onabort = () => reject(tx.error || new Error("A atualização foi cancelada."));
+  });
+}
+const getAllIncludingDeleted = (storeName) => storeRequest(storeName, "readonly", (s) => s.getAll());
+const getAll = async (storeName) => (await getAllIncludingDeleted(storeName)).filter((item) => !item.deletedAt);
+const addRecord = (storeName, item) => storeRequest(storeName, "readwrite", (s) => s.add({
+  syncId: item.syncId || newSyncId(), updatedAt: new Date().toISOString(), ...item,
+}));
+const putRecord = (storeName, item) => storeRequest(storeName, "readwrite", (s) => s.put({
+  ...item, syncId: item.syncId || newSyncId(), updatedAt: new Date().toISOString(),
+}));
+async function deleteRecord(storeName, id) {
+  const item = await storeRequest(storeName, "readonly", (s) => s.get(id));
+  if (item) await putRecord(storeName, { ...item, deletedAt: new Date().toISOString() });
+}
 
 function normalizeName(value) {
   return String(value || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -111,7 +168,7 @@ async function resolveCustomer(rawName) {
     if (window.confirm(`Encontrei “${customer.name}”, que parece com “${name}”.\n\nÉ a mesma pessoa?`)) return customer;
   }
   const id = await addRecord("customers", { name });
-  return { id, name };
+  return (await getAllIncludingDeleted("customers")).find((customer) => customer.id === id);
 }
 
 async function allMovements() { return (await getAll("movements")).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id); }
@@ -147,6 +204,203 @@ function showToast(message, error = false) {
 function showError(error) { showToast(error?.message || String(error), true); }
 function addMovement(item) { return addRecord("movements", { createdAt: new Date().toISOString(), ...item }); }
 
+function setCloudStatus(message, error = false) {
+  const status = $("cloud-status");
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle("error-text", error);
+}
+function startCloudPolling() {
+  if (cloudPollTimer) return;
+  cloudPollTimer = window.setInterval(() => { if (cloudUser) syncCloud(false); }, 60000);
+}
+function renderCloudControls() {
+  if (!$("cloud-auth-form")) return;
+  $("cloud-auth-form").hidden = !!cloudUser;
+  $("cloud-account").hidden = !cloudUser;
+  if (cloudUser) $("cloud-user").textContent = cloudUser.email || "Conta conectada";
+}
+function loadSupabaseLibrary() {
+  if (window.supabase?.createClient) return Promise.resolve();
+  if (cloudLoadPromise) return cloudLoadPromise;
+  cloudLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+    script.onload = resolve;
+    script.onerror = () => { cloudLoadPromise = null; reject(new Error("Não consegui carregar a sincronização. Confira a internet e tente de novo.")); };
+    document.head.appendChild(script);
+  });
+  return cloudLoadPromise;
+}
+async function ensureCloudClient() {
+  if (cloudClient) return cloudClient;
+  await loadSupabaseLibrary();
+  if (!window.supabase?.createClient) throw new Error("A biblioteca de sincronização não carregou.");
+  cloudClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+  const { data, error } = await cloudClient.auth.getSession();
+  if (error) throw error;
+  cloudUser = data.session?.user || null;
+  cloudClient.auth.onAuthStateChange((_event, session) => {
+    cloudUser = session?.user || null;
+    renderCloudControls();
+    if (cloudUser) { startCloudPolling(); setTimeout(() => syncCloud(false), 0); }
+    else setCloudStatus("Entre na mesma conta nos seus aparelhos para sincronizar.");
+  });
+  renderCloudControls();
+  return cloudClient;
+}
+async function initializeCloud() {
+  try {
+    await ensureCloudClient();
+    if (cloudUser) {
+      await syncCloud(false);
+      startCloudPolling();
+    } else setCloudStatus("Entre na mesma conta nos seus aparelhos para sincronizar.");
+  } catch (error) {
+    setCloudStatus("Modo local. A sincronização fica disponível quando houver internet.", true);
+  }
+}
+async function authenticateCloud(mode) {
+  try {
+    setCloudStatus("Conectando à conta segura…");
+    const client = await ensureCloudClient();
+    const email = $("cloud-email").value.trim();
+    const password = $("cloud-password").value;
+    if (!email || !password) throw new Error("Digite seu e-mail e uma senha.");
+    const result = mode === "signup"
+      ? await client.auth.signUp({ email, password })
+      : await client.auth.signInWithPassword({ email, password });
+    if (result.error) throw result.error;
+    cloudUser = result.data.session?.user || null;
+    renderCloudControls();
+    if (result.data.session) await syncCloud(true);
+    else setCloudStatus("Confira seu e-mail para confirmar a conta e depois entre no app.");
+  } catch (error) {
+    setCloudStatus(error.message || "Não consegui entrar na conta.", true);
+  }
+}
+function scheduleCloudSync() {
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(() => syncCloud(false), 900);
+}
+function mergeCloudRecords(local, remote) {
+  const merged = new Map();
+  for (const item of local || []) if (item.syncId) merged.set(item.syncId, item);
+  for (const item of remote || []) {
+    if (!item.syncId) continue;
+    const current = merged.get(item.syncId);
+    if (!current || String(item.updatedAt || "") > String(current.updatedAt || "")) merged.set(item.syncId, item);
+  }
+  return [...merged.values()];
+}
+async function localCloudRecords() {
+    const customers = await getAllIncludingDeleted("customers");
+    const idToSync = new Map();
+    for (const customer of customers) {
+      if (!customer.syncId) customer.syncId = newSyncId();
+      if (!customer.updatedAt) customer.updatedAt = new Date().toISOString();
+      idToSync.set(customer.id, customer.syncId);
+      await writeSyncedRecord("customers", (store) => store.put(customer));
+    }
+    const movements = await getAllIncludingDeleted("movements");
+    for (const movement of movements) {
+      if (!movement.syncId) movement.syncId = newSyncId();
+      if (!movement.updatedAt) movement.updatedAt = new Date().toISOString();
+      if (movement.customerId != null && !movement.customerSyncId) movement.customerSyncId = idToSync.get(movement.customerId);
+      await writeSyncedRecord("movements", (store) => store.put(movement));
+    }
+    return {
+      customers: customers.map(({ id, ...item }) => item),
+      movements: movements.map(({ id, customerId, ...item }) => item),
+    };
+}
+async function applyCloudRecords(payload) {
+    const localCustomers = await getAllIncludingDeleted("customers");
+    const localCustomerBySyncId = new Map(localCustomers.filter((x) => x.syncId).map((x) => [x.syncId, x]));
+    for (const customer of payload.customers || []) {
+      const local = localCustomerBySyncId.get(customer.syncId);
+      const item = { ...customer, ...(local ? { id: local.id } : {}) };
+      await writeSyncedRecord("customers", (store) => local ? store.put(item) : store.add(item));
+    }
+    const customers = await getAllIncludingDeleted("customers");
+    const customerIdBySyncId = new Map(customers.map((x) => [x.syncId, x.id]));
+    const localMovements = await getAllIncludingDeleted("movements");
+    const localMovementBySyncId = new Map(localMovements.filter((x) => x.syncId).map((x) => [x.syncId, x]));
+    for (const movement of payload.movements || []) {
+      const local = localMovementBySyncId.get(movement.syncId);
+      const item = { ...movement, ...(local ? { id: local.id } : {}) };
+      if (item.customerSyncId && customerIdBySyncId.has(item.customerSyncId)) item.customerId = customerIdBySyncId.get(item.customerSyncId);
+      else delete item.customerId;
+      await writeSyncedRecord("movements", (store) => local ? store.put(item) : store.add(item));
+    }
+}
+function cloudPayload(local, remote) {
+  return {
+    customers: mergeCloudRecords(local.customers, remote?.customers),
+    movements: mergeCloudRecords(local.movements, remote?.movements),
+  };
+}
+async function syncCloud(manual = false) {
+  if (cloudSyncPromise) return cloudSyncPromise;
+  if (!cloudUser) {
+    if (manual) showToast("Entre na conta para sincronizar.", true);
+    return;
+  }
+  cloudSyncPromise = (async () => {
+    const ownerId = cloudUser.id;
+    cloudSyncInProgress = true;
+    cloudDirtyDuringSync = false;
+    setCloudStatus("Sincronizando dados…");
+    try {
+      const client = await ensureCloudClient();
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { data: row, error: readError } = await client.from(CLOUD_TABLE)
+          .select("payload,revision").eq("user_id", ownerId).maybeSingle();
+        if (readError) throw readError;
+        const local = await localCloudRecords();
+        const merged = cloudPayload(local, row?.payload);
+        await applyCloudRecords(merged);
+        const payload = await localCloudRecords();
+        let writeResult;
+        if (row) {
+          writeResult = await client.from(CLOUD_TABLE).update({ payload, revision: row.revision + 1, updated_at: new Date().toISOString() })
+            .eq("user_id", ownerId).eq("revision", row.revision).select("revision").maybeSingle();
+        } else {
+          writeResult = await client.from(CLOUD_TABLE).insert({ user_id: ownerId, payload, revision: 1 }).select("revision").maybeSingle();
+        }
+        if (writeResult.error) {
+          if (!row && writeResult.error.code === "23505") continue;
+          throw writeResult.error;
+        }
+        if (writeResult.data) {
+          setCloudStatus(`Sincronizado · ${new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(new Date())}`);
+          if (manual) showToast("Dados sincronizados entre seus aparelhos.");
+          await refreshAll();
+          return;
+        }
+      }
+      throw new Error("Outro aparelho sincronizou ao mesmo tempo. Toque em sincronizar de novo.");
+    } catch (error) {
+      setCloudStatus(error.message || "Falha ao sincronizar.", true);
+      if (manual) showError(error);
+    } finally {
+      cloudSyncInProgress = false;
+      cloudSyncPromise = null;
+      if (cloudDirtyDuringSync) scheduleCloudSync();
+    }
+  })();
+  return cloudSyncPromise;
+}
+async function signOutCloud() {
+  if (!cloudClient) return;
+  const { error } = await cloudClient.auth.signOut();
+  if (error) { showError(error); return; }
+  cloudUser = null; renderCloudControls();
+  setCloudStatus("Conta desconectada. Seus dados locais continuam neste aparelho.");
+}
+
 async function registerQuickSale() {
   try {
     const text = $("quick-sale").value.trim();
@@ -166,7 +420,7 @@ async function registerQuickSale() {
     const paidAtSale = statuses.has("pago") ? amount : 0;
     const current = totals(await allMovements());
     if (quantity > current.stock) throw new Error(`Seu estoque atual é de ${current.stock} pastéis. Registre uma retirada antes dessa venda.`);
-    await addMovement({ type: "sale", date, customerId: customer.id, customerName: customer.name,
+    await addMovement({ type: "sale", date, customerId: customer.id, customerSyncId: customer.syncId, customerName: customer.name,
       quantity, amount, paidAtSale });
     $("quick-sale").value = "";
     $("quick-sale").focus();
@@ -233,7 +487,7 @@ async function registerClientPayment(event) {
     const debt = receivableFor(customer.id, movements);
     if (debt <= 0) throw new Error(`${customer.name} não tem dívida em aberto.`);
     if (amount > debt) throw new Error(`${customer.name} deve ${money(debt)}.`);
-    await addMovement({ type: "client_payment", date, customerId: customer.id,
+    await addMovement({ type: "client_payment", date, customerId: customer.id, customerSyncId: customer.syncId,
       customerName: customer.name, amount });
     event.target.reset(); $("payment-date").value = localDate();
     showToast(`Recebimento de ${money(amount)} de ${customer.name} salvo.`); await refreshAll();
@@ -398,7 +652,7 @@ async function saveEdit(event) {
     const m = { ...editingMovement, date: parseDate(form.get("date")) };
     if (["sale", "client_payment"].includes(m.type)) {
       const customer = await resolveCustomer(form.get("customerName"));
-      m.customerId = customer.id; m.customerName = customer.name;
+      m.customerId = customer.id; m.customerSyncId = customer.syncId; m.customerName = customer.name;
     }
     if (["sale", "purchase", "consumption"].includes(m.type)) m.quantity = parseQty(form.get("quantity"));
     if (m.type === "sale") {
@@ -439,11 +693,11 @@ async function undoLastMovement() {
 async function resetAll() {
   if (!window.confirm("Apagar todas as vendas, dívidas, pagamentos, consumos e ajustes deste aparelho? Essa ação não pode ser desfeita.")) return;
   if (!window.confirm("Confirma mesmo apagar todos os dados? Se precisar deles, primeiro baixe um backup.")) return;
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(["movements", "customers"], "readwrite");
-    tx.objectStore("movements").clear(); tx.objectStore("customers").clear();
-    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
-  });
+  for (const store of ["movements", "customers"]) {
+    for (const item of await getAllIncludingDeleted(store)) {
+      if (!item.deletedAt) await putRecord(store, { ...item, deletedAt: new Date().toISOString() });
+    }
+  }
   showToast("Os dados deste aparelho foram apagados."); await refreshAll();
 }
 async function exportBackup() {
@@ -492,6 +746,10 @@ function connectUI() {
   $("edit-form").addEventListener("submit", saveEdit);
   $("reset-data").addEventListener("click", resetAll);
   $("undo-last").addEventListener("click", undoLastMovement);
+  $("cloud-login").addEventListener("click", () => authenticateCloud("login"));
+  $("cloud-create").addEventListener("click", () => authenticateCloud("signup"));
+  $("cloud-sync").addEventListener("click", () => syncCloud(true));
+  $("cloud-signout").addEventListener("click", signOutCloud);
   $("export-data").addEventListener("click", exportBackup);
   $("import-data").addEventListener("change", importBackup);
   document.querySelectorAll(".tab").forEach((button) => button.addEventListener("click", () => {
@@ -510,6 +768,8 @@ async function init() {
   try {
     db = await openDatabase();
     setDefaultDates(); connectUI(); await refreshAll();
+    renderCloudControls();
+    initializeCloud();
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("./sw.js").catch(() => {});
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const installed = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
