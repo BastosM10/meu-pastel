@@ -410,27 +410,62 @@ async function signOutCloud() {
 async function registerQuickSale() {
   try {
     const text = $("quick-sale").value.trim();
-    const parts = text.split(/\s+/).filter(Boolean);
-    const quantityParts = parts.filter((part) => /^\d+$/.test(part));
+    const parts = text.replace(/[;,]+/g, " ").split(/\s+/).filter(Boolean);
     const statusWords = new Set(["anotado", "anotada", "fiado", "fiada", "pago", "paga"]);
-    const statusParts = parts.filter((part) => statusWords.has(normalizeName(part)));
-    if (quantityParts.length !== 1) throw new Error("Digite um nome e uma quantidade, por exemplo: Oliveira 3 ou 3 Oliveira.");
-    const quantity = parseQty(quantityParts[0]);
-    const statuses = new Set(statusParts.map((part) => ["pago", "paga"].includes(normalizeName(part)) ? "pago" : "anotado"));
-    if (statuses.size > 1) throw new Error("Use apenas um tipo de venda: pago ou anotado.");
-    const rawName = parts.filter((part) => !/^\d+$/.test(part) && !statusWords.has(normalizeName(part))).join(" ");
-    if (!rawName) throw new Error("Digite o nome da pessoa junto com a quantidade.");
+    const statusOf = (word) => ["pago", "paga"].includes(normalizeName(word)) ? "pago" : "anotado";
+    const entries = [];
+    if (/^\d+$/.test(parts[0] || "")) {
+      let current = null;
+      for (const part of parts) {
+        if (/^\d+$/.test(part)) {
+          if (current) entries.push(current);
+          current = { quantity: parseQty(part), nameParts: [], status: "anotado" };
+        } else if (statusWords.has(normalizeName(part))) {
+          if (!current) throw new Error("Coloque o nome e a quantidade antes da situação, por exemplo: 3 Oliveira pago.");
+          current.status = statusOf(part);
+        } else {
+          if (!current) throw new Error("Comece com a quantidade, por exemplo: 3 Oliveira pago.");
+          current.nameParts.push(part);
+        }
+      }
+      if (current) entries.push(current);
+    } else {
+      let nameParts = [];
+      let nextStatus = "anotado";
+      for (const part of parts) {
+        if (/^\d+$/.test(part)) {
+          if (!nameParts.length) throw new Error("Faltou o nome antes da quantidade. Exemplo: Oliveira 3.");
+          entries.push({ name: nameParts.join(" "), quantity: parseQty(part), status: nextStatus });
+          nameParts = []; nextStatus = "anotado";
+        } else if (statusWords.has(normalizeName(part))) {
+          if (nameParts.length) nextStatus = statusOf(part);
+          else if (entries.length) entries[entries.length - 1].status = statusOf(part);
+          else nextStatus = statusOf(part);
+        } else nameParts.push(part);
+      }
+      if (nameParts.length) throw new Error(`Faltou a quantidade de ${nameParts.join(" ")}.`);
+    }
+    if (!entries.length) throw new Error("Digite nome e quantidade, por exemplo: Luã 1 Oliveira 3 Kauan 2.");
+    entries.forEach((entry) => {
+      if (!entry.name) entry.name = entry.nameParts.join(" ");
+      if (!entry.name.trim()) throw new Error("Confira se cada quantidade está acompanhada do nome da pessoa.");
+    });
+    const totalQuantity = entries.reduce((sum, entry) => sum + entry.quantity, 0);
     const date = parseDate($("sale-date").value || localDate());
-    const customer = await resolveCustomer(rawName);
-    const amount = quantity * PRECO_VENDA;
-    const paidAtSale = statuses.has("pago") ? amount : 0;
     const current = totals(await allMovements());
-    if (quantity > current.stock) throw new Error(`Seu estoque atual é de ${current.stock} pastéis. Registre uma retirada antes dessa venda.`);
-    await addMovement({ type: "sale", date, customerId: customer.id, customerSyncId: customer.syncId, customerName: customer.name,
-      quantity, amount, paidAtSale });
+    if (totalQuantity > current.stock) throw new Error(`Seu estoque atual é de ${current.stock} pastéis. Você digitou ${totalQuantity}. Registre uma retirada antes dessas vendas.`);
+    const prepared = [];
+    for (const entry of entries) {
+      const customer = await resolveCustomer(entry.name.trim());
+      const amount = entry.quantity * PRECO_VENDA;
+      prepared.push({ type: "sale", date, customerId: customer.id, customerSyncId: customer.syncId, customerName: customer.name,
+        quantity: entry.quantity, amount, paidAtSale: entry.status === "pago" ? amount : 0 });
+    }
+    for (const movement of prepared) await addMovement(movement);
     $("quick-sale").value = "";
     $("quick-sale").focus();
-    showToast(`${quantity} pastel(is) de ${customer.name}: ${paidAtSale ? "pago" : "anotado"}.`);
+    const paidCount = prepared.filter((item) => item.paidAtSale === item.amount).length;
+    showToast(`${prepared.length} venda(s) anotada(s): ${paidCount} paga(s), ${prepared.length - paidCount} fiada(s), ${totalQuantity} pastel(is).`);
     await refreshAll();
   } catch (error) { showError(error); }
 }
@@ -561,7 +596,7 @@ function renderDebtors() {
 }
 function renderDailyReport(movements = currentMovements) {
   const date = $("daily-report-date").value;
-  if (!date) return;
+  if (!date) throw new Error("Escolha a data do relatório primeiro.");
   const sales = movements.filter((m) => m.type === "sale" && m.date === date);
   const payments = movements.filter((m) => m.type === "client_payment" && m.date === date);
   const byCustomer = new Map();
@@ -873,7 +908,16 @@ function connectUI() {
   $("report-month").addEventListener("change", async () => renderMonthly(await allMovements()));
   $("generate-monthly-report").addEventListener("click", async () => renderMonthly(await allMovements()));
   $("debtor-search").addEventListener("input", renderDebtors);
-  $("generate-daily-report").addEventListener("click", async () => renderDailyReport(await allMovements()));
+  $("generate-daily-report").addEventListener("click", async () => {
+    const button = $("generate-daily-report");
+    button.disabled = true; button.textContent = "Gerando relatório…";
+    try {
+      renderDailyReport(await allMovements());
+      showToast("Relatório diário gerado.");
+      $("daily-report").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) { showError(error); }
+    finally { button.disabled = false; button.textContent = "Gerar relatório do dia"; }
+  });
   $("export-debtors-docx").addEventListener("click", () => exportDebtorsWord().catch(showError));
   $("export-bakery-docx").addEventListener("click", () => exportBakeryWord().catch(showError));
   $("history-month").addEventListener("change", async () => renderHistory(await allMovements()));
