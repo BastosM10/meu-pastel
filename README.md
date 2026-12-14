@@ -18,3 +18,7 @@ O banco Supabase guarda os dados em uma linha por conta. Row Level Security (RLS
 
 Use **Baixar backup** de vez em quando para guardar uma cópia JSON. A sincronização pela nuvem ajuda a manter os aparelhos atualizados; o backup permite recuperar os dados se necessário.
 
+## Relatórios
+
+Na aba **Diário**, escolha uma data e toque em **Gerar relatório do dia** para ver as vendas, valores recebidos e valores anotados por cliente. Na aba **Clientes**, pesquise pelo nome e abra o histórico para ver a data e a quantidade de cada venda. Em **Relatórios**, gere os documentos Word de devedores e da padaria quando precisar.
+
