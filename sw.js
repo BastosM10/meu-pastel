@@ -1,5 +1,5 @@
-const CACHE_NAME = "meu-pastel-v7";
-const FILES = ["./", "./index.html", "./styles.css", "./app.js?v=7", "./manifest.webmanifest", "./icon.svg", "./supabase-schema.sql"];
+const CACHE_NAME = "meu-pastel-v8";
+const FILES = ["./", "./index.html", "./styles.css", "./app.js?v=8", "./manifest.webmanifest", "./icon.svg", "./supabase-schema.sql"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(FILES)));
   self.skipWaiting();
