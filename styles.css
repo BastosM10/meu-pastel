@@ -46,6 +46,8 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .quick-entry-row input { min-width: 0; flex: 1; height: 52px; border: 0; border-radius: 14px; padding: 0 14px; background: #fff; color: var(--ink); font-size: 16px; outline: none; }
 .quick-entry-row input:focus { box-shadow: 0 0 0 3px rgba(227, 163, 59, .55); }
 .helper { margin: 9px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.cloud-status { min-height: 18px; }
+.cloud-status.error-text { color: var(--red); }
 .hero-card .helper { color: #c6d6ca; }
 .date-details { margin-top: 12px; color: #d8e7dc; font-size: 12px; }
 .date-details summary { cursor: pointer; width: fit-content; }
