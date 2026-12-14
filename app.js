@@ -28,6 +28,8 @@ let cloudPollTimer = null;
 let cloudSyncInProgress = false;
 let cloudDirtyDuringSync = false;
 let cloudSyncPromise = null;
+let currentDebtors = [];
+let currentMovements = [];
 
 const $ = (id) => document.getElementById(id);
 const localDate = () => {
@@ -516,6 +518,7 @@ function metricCard(label, value, warn = false) {
   return `<article class="metric-card${warn ? " warn" : ""}"><div class="metric-label">${escapeHTML(label)}</div><div class="metric-value">${escapeHTML(value)}</div></article>`;
 }
 async function renderMetrics(movements) {
+  currentMovements = movements;
   const t = totals(movements);
   const people = await getAll("customers");
   const due = people.map((p) => ({ ...p, debt: receivableFor(p.id, movements) })).filter((p) => p.debt > 0);
@@ -526,24 +529,62 @@ async function renderMetrics(movements) {
     metricCard("Clientes devem", money(t.receivable), t.receivable > 0),
     metricCard("Deve à padaria", money(t.bakeryDebt), t.bakeryDebt > 0),
   ].join("");
-  const debtList = $("debtors-list");
-  $("debtor-count").textContent = String(due.length);
-  if (!due.length) {
-    debtList.className = "list-stack empty-state";
-    debtList.textContent = "Ninguém está devendo.";
-  } else {
-    debtList.className = "list-stack";
-    debtList.innerHTML = due.sort((a, b) => b.debt - a.debt).map((p) => `
-      <div class="debt-row"><div class="debt-main"><div class="debt-name">${escapeHTML(p.name)}</div><div class="debt-meta">Saldo em aberto</div></div>
-      <div class="debt-actions"><div class="debt-value">${money(p.debt)}</div><button class="small-button" data-receive="${p.id}" data-name="${escapeHTML(p.name)}" data-debt="${p.debt}">Receber</button></div></div>`).join("");
-    debtList.querySelectorAll("[data-receive]").forEach((button) => button.addEventListener("click", () => {
-      $("payment-client").value = button.dataset.name;
-      $("payment-amount").value = (Number(button.dataset.debt) / 100).toFixed(2).replace(".", ",");
-      document.querySelector('[data-screen="clientes"]').click(); $("payment-amount").focus();
-    }));
-  }
+  currentDebtors = due.sort((a, b) => b.debt - a.debt);
+  renderDebtors();
   renderToday(movements);
   renderMonthly(movements);
+}
+function renderDebtors() {
+  const list = $("debtors-list");
+  const query = normalizeName($("debtor-search").value);
+  const due = currentDebtors.filter((p) => normalizeName(p.name).includes(query));
+  $("debtor-count").textContent = query ? `${due.length}/${currentDebtors.length}` : String(currentDebtors.length);
+  if (!due.length) {
+    list.className = "list-stack empty-state";
+    list.textContent = currentDebtors.length ? "Nenhum cliente encontrado." : "Ninguém está devendo.";
+    return;
+  }
+  list.className = "list-stack";
+  list.innerHTML = due.map((p) => {
+    const sales = currentMovements.filter((m) => m.type === "sale" && m.customerId === p.id)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    const history = sales.length ? sales.map((m) => `<div class="debt-history-row"><span>${dateBR(m.date)} · ${m.quantity} pastel(is)</span><strong>${money(m.amount)} · ${m.paidAtSale === m.amount ? "Pago" : "Anotado"}</strong></div>`).join("") : `<p class="helper">Sem vendas registradas no histórico.</p>`;
+    return `<article class="debtor-card"><div class="debt-row"><div class="debt-main"><div class="debt-name">${escapeHTML(p.name)}</div><div class="debt-meta">Saldo em aberto</div></div>
+      <div class="debt-actions"><div class="debt-value">${money(p.debt)}</div><button class="small-button" data-receive="${p.id}" data-name="${escapeHTML(p.name)}" data-debt="${p.debt}">Receber</button></div></div>
+      <details class="debt-history"><summary>Ver dia e quantidade de cada compra (${sales.length})</summary><div class="debt-history-list">${history}<p class="helper">O saldo atual já considera todos os pagamentos; os valores acima mostram cada venda original.</p></div></details></article>`;
+  }).join("");
+  list.querySelectorAll("[data-receive]").forEach((button) => button.addEventListener("click", () => {
+    $("payment-client").value = button.dataset.name;
+    $("payment-amount").value = (Number(button.dataset.debt) / 100).toFixed(2).replace(".", ",");
+    document.querySelector('[data-screen="clientes"]').click(); $("payment-amount").focus();
+  }));
+}
+function renderDailyReport(movements = currentMovements) {
+  const date = $("daily-report-date").value;
+  if (!date) return;
+  const sales = movements.filter((m) => m.type === "sale" && m.date === date);
+  const payments = movements.filter((m) => m.type === "client_payment" && m.date === date);
+  const byCustomer = new Map();
+  sales.forEach((m) => {
+    const key = String(m.customerId ?? normalizeName(m.customerName));
+    const row = byCustomer.get(key) || { name: m.customerName || "Cliente", quantity: 0, paid: 0, receivable: 0 };
+    row.quantity += m.quantity; row.paid += m.paidAtSale || 0; row.receivable += m.amount - (m.paidAtSale || 0); byCustomer.set(key, row);
+  });
+  payments.forEach((m) => {
+    const key = String(m.customerId ?? normalizeName(m.customerName));
+    const row = byCustomer.get(key) || { name: m.customerName || "Cliente", quantity: 0, paid: 0, receivable: 0 };
+    row.name = m.customerName || row.name; row.paid += m.amount; byCustomer.set(key, row);
+  });
+  const rows = [...byCustomer.values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const paidSales = sales.reduce((sum, m) => sum + (m.paidAtSale || 0), 0);
+  const collectedPayments = payments.reduce((sum, m) => sum + m.amount, 0);
+  const annotated = sales.reduce((sum, m) => sum + m.amount - (m.paidAtSale || 0), 0);
+  const incoming = paidSales + collectedPayments;
+  const target = $("daily-report");
+  target.innerHTML = `<h3 class="daily-report-date">Movimento de ${dateBR(date)}</h3>
+    <div class="metrics-grid report-metrics">${metricCard("Entrou no caixa", money(incoming))}${metricCard("Anotado neste dia", money(annotated), annotated > 0)}${metricCard("Vendas", `${sales.reduce((sum, m) => sum + m.quantity, 0)} pastéis`)}</div>
+    <h4 class="report-subheading">Por cliente</h4>` + (rows.length ? rows.map((row) => `<div class="daily-customer-card"><div class="daily-customer-name">${escapeHTML(row.name)} <span>${row.quantity} pastel(is)</span></div><div class="daily-customer-values"><span>Entrou: <strong>${money(row.paid)}</strong></span><span>A receber: <strong>${money(row.receivable)}</strong></span></div></div>`).join("") : `<p class="helper">Não há vendas ou recebimentos nesta data.</p>`)
+      + (collectedPayments ? `<p class="helper">Inclui ${money(collectedPayments)} recebidos de dívidas antigas nessa data.</p>` : "");
 }
 function renderToday(movements) {
   const today = localDate();
@@ -713,6 +754,89 @@ async function exportBackup() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast("Backup baixado.");
 }
+function xmlEscape(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function wordParagraph(text, level = 0) {
+  const sizes = { 1: 30, 2: 24 };
+  const bold = level > 0 ? "<w:b/>" : "";
+  const size = sizes[level] ? `<w:sz w:val="${sizes[level]}"/>` : "";
+  return `<w:p><w:pPr>${level ? `<w:keepNext/>` : ""}</w:pPr><w:r><w:rPr>${bold}${size}</w:rPr><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p>`;
+}
+function crc32(bytes) {
+  let crc = -1;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ -1) >>> 0;
+}
+function makeZip(files) {
+  const encoder = new TextEncoder();
+  const localParts = []; const centralParts = []; let offset = 0;
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+  const dosDate = ((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const u16 = (view, at, value) => view.setUint16(at, value, true);
+  const u32 = (view, at, value) => view.setUint32(at, value, true);
+  for (const [name, content] of files) {
+    const nameBytes = encoder.encode(name); const data = encoder.encode(content); const crc = crc32(data);
+    const local = new Uint8Array(30 + nameBytes.length); const lv = new DataView(local.buffer);
+    u32(lv, 0, 0x04034b50); u16(lv, 4, 20); u16(lv, 6, 0x0800); u16(lv, 8, 0); u16(lv, 10, dosTime); u16(lv, 12, dosDate);
+    u32(lv, 14, crc); u32(lv, 18, data.length); u32(lv, 22, data.length); u16(lv, 26, nameBytes.length); u16(lv, 28, 0); local.set(nameBytes, 30);
+    localParts.push(local, data);
+    const central = new Uint8Array(46 + nameBytes.length); const cv = new DataView(central.buffer);
+    u32(cv, 0, 0x02014b50); u16(cv, 4, 20); u16(cv, 6, 20); u16(cv, 8, 0x0800); u16(cv, 10, 0); u16(cv, 12, dosTime); u16(cv, 14, dosDate);
+    u32(cv, 16, crc); u32(cv, 20, data.length); u32(cv, 24, data.length); u16(cv, 28, nameBytes.length); u16(cv, 30, 0); u16(cv, 32, 0); u16(cv, 34, 0); u16(cv, 36, 0); u32(cv, 38, 0); u32(cv, 42, offset); central.set(nameBytes, 46);
+    centralParts.push(central); offset += local.length + data.length;
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array(22); const ev = new DataView(end.buffer);
+  u32(ev, 0, 0x06054b50); u16(ev, 4, 0); u16(ev, 6, 0); u16(ev, 8, files.length); u16(ev, 10, files.length); u32(ev, 12, centralSize); u32(ev, 16, offset); u16(ev, 20, 0);
+  return new Blob([...localParts, ...centralParts, end], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
+async function downloadWord(title, paragraphs, filename) {
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.map((p) => wordParagraph(p.text, p.level || 0)).join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>`;
+  const blob = makeZip([
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ["word/document.xml", documentXml],
+  ]);
+  const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  showToast(`${title} baixado em Word.`);
+}
+async function exportDebtorsWord() {
+  const movements = await allMovements(); const customers = await getAll("customers");
+  const debtors = customers.map((c) => ({ ...c, debt: receivableFor(c.id, movements) })).filter((c) => c.debt > 0).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const lines = [{ text: "RELATÓRIO DE CLIENTES DEVEDORES", level: 1 }, { text: `Gerado em ${dateBR(localDate())}` }, { text: `Total a receber: ${money(debtors.reduce((sum, c) => sum + c.debt, 0))}`, level: 2 }, { text: "" }];
+  debtors.forEach((customer) => {
+    lines.push({ text: `${customer.name} — saldo atual: ${money(customer.debt)}`, level: 2 });
+    const sales = movements.filter((m) => m.type === "sale" && m.customerId === customer.id).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    sales.forEach((sale) => lines.push({ text: `  ${dateBR(sale.date)} · ${sale.quantity} pastel(is) · ${sale.paidAtSale === sale.amount ? "pago na venda" : "anotado"} · ${money(sale.amount)}` }));
+    const payments = movements.filter((m) => m.type === "client_payment" && m.customerId === customer.id);
+    payments.forEach((payment) => lines.push({ text: `  Recebido em ${dateBR(payment.date)}: ${money(payment.amount)}` }));
+    lines.push({ text: "" });
+  });
+  if (!debtors.length) lines.push({ text: "Não há clientes com dívida em aberto." });
+  await downloadWord("Relatório de devedores", lines, `devedores-${localDate()}.docx`);
+}
+async function exportBakeryWord() {
+  const movements = await allMovements(); const purchases = movements.filter((m) => m.type === "purchase"); const payments = movements.filter((m) => m.type === "bakery_payment");
+  const dates = [...new Set([...purchases, ...payments].map((m) => m.date))].sort();
+  const purchaseQty = purchases.reduce((sum, m) => sum + m.quantity, 0);
+  const purchaseCost = purchases.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
+  const paidTotal = payments.reduce((sum, m) => sum + m.amount, 0);
+  const lines = [{ text: "RELATÓRIO DA DÍVIDA COM A PADARIA", level: 1 }, { text: `Gerado em ${dateBR(localDate())}` }, { text: `Total de pastéis retirados: ${purchaseQty}`, level: 2 }];
+  dates.forEach((date) => {
+    const dayPurchases = purchases.filter((m) => m.date === date); const dayPayments = payments.filter((m) => m.date === date);
+    dayPurchases.forEach((m) => lines.push({ text: `${dateBR(date)} · Retirada: ${m.quantity} pastel(is) × ${money(m.unitCost)} = ${money(m.quantity * m.unitCost)}` }));
+    dayPayments.forEach((m) => lines.push({ text: `${dateBR(date)} · Pagamento à padaria: ${money(m.amount)}` }));
+  });
+  lines.push({ text: "" }, { text: `Total das retiradas: ${money(purchaseCost)}`, level: 2 }, { text: `Total pago à padaria: ${money(paidTotal)}`, level: 2 }, { text: `Saldo atual devido à padaria: ${money(totals(movements).bakeryDebt)}`, level: 1 });
+  if (!dates.length) lines.push({ text: "Não há retiradas ou pagamentos registrados." });
+  await downloadWord("Relatório da padaria", lines, `divida-padaria-${localDate()}.docx`);
+}
 async function importBackup(event) {
   const file = event.target.files?.[0]; if (!file) return;
   try {
@@ -734,6 +858,7 @@ async function importBackup(event) {
 function setDefaultDates() {
   ["sale-date", "payment-date", "purchase-date", "bakery-payment-date", "consumption-date", "wallet-date", "expense-date"].forEach((id) => $(id).value = localDate());
   $("report-month").value = localDate().slice(0, 7);
+  $("daily-report-date").value = localDate();
   $("history-month").value = localDate().slice(0, 7);
 }
 function connectUI() {
@@ -746,6 +871,11 @@ function connectUI() {
   $("client-payment-form").addEventListener("submit", registerClientPayment);
   $("wallet-form").addEventListener("submit", setWallet);
   $("report-month").addEventListener("change", async () => renderMonthly(await allMovements()));
+  $("generate-monthly-report").addEventListener("click", async () => renderMonthly(await allMovements()));
+  $("debtor-search").addEventListener("input", renderDebtors);
+  $("generate-daily-report").addEventListener("click", async () => renderDailyReport(await allMovements()));
+  $("export-debtors-docx").addEventListener("click", () => exportDebtorsWord().catch(showError));
+  $("export-bakery-docx").addEventListener("click", () => exportBakeryWord().catch(showError));
   $("history-month").addEventListener("change", async () => renderHistory(await allMovements()));
   $("edit-form").addEventListener("submit", saveEdit);
   $("reset-data").addEventListener("click", resetAll);
